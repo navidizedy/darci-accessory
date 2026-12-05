@@ -17,6 +17,7 @@ import {
   users,
 } from "@/db/schema";
 import { BULK_MAX, postBulk, smsGet } from "@/lib/sms";
+import type { PoolClient } from "pg";
 
 export type Recipient = { phone: string; notifyId?: number };
 export type Audience = "all" | "buyers";
@@ -159,14 +160,12 @@ export async function startCampaign(o: {
         await tx
           .insert(smsLogs)
           .values(
-            recipients
-              .slice(i, i + INSERT_CHUNK)
-              .map((r) => ({
-                kind: o.kind,
-                phone: r.phone,
-                campaignId: c.id,
-                status: "pending" as const,
-              })),
+            recipients.slice(i, i + INSERT_CHUNK).map((r) => ({
+              kind: o.kind,
+              phone: r.phone,
+              campaignId: c.id,
+              status: "pending" as const,
+            })),
           )
           .onConflictDoNothing();
       }
@@ -266,6 +265,10 @@ export async function runSmsQueue(
     // اتصال دیتابیس هم داخل try قرار گرفت
     client = await pool.connect();
 
+    if (!client) {
+      throw new Error("Failed to acquire PostgreSQL client");
+    }
+
     const lock = await client.query<{ ok: boolean }>(
       "SELECT pg_try_advisory_lock($1) AS ok",
       [LOCK_KEY],
@@ -320,11 +323,10 @@ export async function runSmsQueue(
     throw error;
   } finally {
     try {
-      // آزادسازی قفل PostgreSQL در صورت دریافت آن
       if (client && lockAcquired) {
         await client
           .query("SELECT pg_advisory_unlock($1)", [LOCK_KEY])
-          .catch((error) => {
+          .catch((error: unknown) => {
             broken = error instanceof Error ? error : new Error(String(error));
           });
       }
@@ -334,8 +336,6 @@ export async function runSmsQueue(
           client.release(broken);
         }
       } finally {
-        // حتی در صورت شکست اتصال یا آزادسازی قفل
-        // فلگ پردازشگر حتماً آزاد می‌شود
         g.__smsQueueRunning = false;
       }
     }
