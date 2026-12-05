@@ -257,7 +257,7 @@ export async function runSmsQueue(
 
   g.__smsQueueRunning = true;
 
-  let client: Awaited<ReturnType<typeof pool.connect>> | undefined;
+  let client: PoolClient | undefined;
   let lockAcquired = false;
   let broken: Error | undefined;
 
